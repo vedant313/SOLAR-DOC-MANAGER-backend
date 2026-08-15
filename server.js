@@ -46,27 +46,37 @@ function getUserFromReq(req, db) {
   return db.users.find((u) => u.id === userId) || null;
 }
 
-// ---------- naive "AI" document classifier ----------
-// Simulates OCR + auto-tagging by matching filename keywords.
-// (No internet in this environment to call a real OCR/vision API —
-// swap this function for a real OCR call in production.)
+// ---------- naive "AI" document classifier (fallback/suggestion only) ----------
+// Right now this just guesses from the filename as a starting suggestion —
+// the person uploading always picks/confirms the real type themselves.
+// Swap this for a real OCR/vision API call later; nothing else needs to change,
+// since the upload flow already treats this as a suggestion, not a final answer.
 function classifyDocument(fileName) {
-  const f = fileName.toLowerCase();
+  const f = (fileName || "").toLowerCase();
   const rules = [
     [/aadhaar|aadhar/, "Aadhaar Card"],
     [/pan/, "PAN Card"],
     [/bill|light/, "Light Bill"],
-    [/passbook|bank/, "Bank Passbook"],
+    [/passbook|bank|cheque/, "Bank Document"],
     [/quot/, "Quotation"],
     [/rts/, "RTS Acknowledgement"],
     [/dcr/, "DCR Document"],
-    [/install|panel|photo/, "Installation Photos"],
+    [/panel|serial|module/, "Panel Number Plate"],
+    [/install/, "Installation Photos"],
   ];
   for (const [re, label] of rules) {
-    if (re.test(f)) return { type: label, confidence: 0.92 };
+    if (re.test(f)) return { type: label, confidence: 0.7 };
   }
-  return { type: "Unclassified", confidence: 0.3 };
+  return { type: "Other", confidence: 0 };
 }
+
+// Standard document type list — used by both the app and website so the
+// dropdown options stay identical everywhere.
+const DOCUMENT_TYPES = [
+  "Aadhaar Card", "PAN Card", "Light Bill", "Bank Document",
+  "Quotation", "RTS Acknowledgement", "DCR Document",
+  "Panel Number Plate", "Installation Photos", "Other",
+];
 
 // ---------- request body helpers ----------
 function readJSONBody(req) {
@@ -146,6 +156,10 @@ async function handleApi(req, res, pathname, query) {
     });
   }
 
+  if (pathname === "/api/document-types" && method === "GET") {
+    return send(res, 200, DOCUMENT_TYPES);
+  }
+
   if (pathname === "/api/customers" && method === "GET") {
     let cs = visibleCustomers();
     if (query.search) {
@@ -157,15 +171,17 @@ async function handleApi(req, res, pathname, query) {
   }
 
   if (pathname === "/api/customers" && method === "POST") {
-    if (me.role !== "admin") return send(res, 403, { error: "Admin only" });
+    // both admin and staff can register a new customer (from the app or the website)
     const body = await readJSONBody(req);
+    if (!body.name || !body.mobile) return send(res, 400, { error: "Name and mobile are required" });
     const c = {
       id: "c" + (db.customers.length + 1) + "_" + crypto.randomBytes(3).toString("hex"),
-      name: body.name, mobile: body.mobile, address: body.address || "",
+      name: body.name, mobile: body.mobile, email: body.email || "", address: body.address || "",
       consumerNo: body.consumerNo || "", capacity: body.capacity || "",
       type: body.type === "Cash" ? "Cash" : "Loan",
       step: 1, status: "pending", remarks: "Customer registered",
-      assignedTo: body.assignedTo || me.id, createdAt: new Date().toISOString().slice(0, 10),
+      assignedTo: me.role === "admin" ? (body.assignedTo || me.id) : me.id,
+      createdAt: new Date().toISOString().slice(0, 10),
     };
     db.customers.push(c);
     db.timeline.push({ id: "t" + Date.now(), customerId: c.id, title: "Customer Registered", at: new Date().toLocaleString(), by: me.id });
@@ -182,6 +198,16 @@ async function handleApi(req, res, pathname, query) {
     if (me.role !== "admin" && cust.assignedTo !== me.id) return send(res, 403, { error: "Not assigned to you" });
 
     if (!sub && method === "GET") return send(res, 200, cust);
+
+    if (!sub && method === "PUT") {
+      const body = await readJSONBody(req);
+      ["name", "mobile", "email", "address", "consumerNo", "capacity"].forEach((k) => {
+        if (typeof body[k] === "string") cust[k] = body[k];
+      });
+      if (body.type === "Cash" || body.type === "Loan") cust.type = body.type;
+      writeDB(db);
+      return send(res, 200, cust);
+    }
 
     if (sub === "stage" && method === "PUT") {
       const body = await readJSONBody(req);
@@ -202,16 +228,17 @@ async function handleApi(req, res, pathname, query) {
     }
 
     if (sub === "documents" && method === "POST") {
-      const body = await readJSONBody(req); // { fileName, base64 }
+      const body = await readJSONBody(req); // { fileName, base64, type? }
       if (!body.fileName || !body.base64) return send(res, 400, { error: "fileName and base64 required" });
-      const { type, confidence } = classifyDocument(body.fileName);
+      const guess = classifyDocument(body.fileName);
+      // the uploader's chosen type always wins — the classifier is only a fallback suggestion
+      const type = body.type && body.type.trim() ? body.type.trim() : guess.type;
       const savedName = `${custId}_${Date.now()}_${body.fileName}`;
       fs.writeFileSync(path.join(UPLOADS_DIR, savedName), Buffer.from(body.base64, "base64"));
       const doc = {
         id: "d" + Date.now(), customerId: custId, type,
         fileName: savedName, originalName: body.fileName,
-        status: confidence > 0.6 ? "Uploaded" : "Needs Confirmation",
-        confidence, uploadedAt: new Date().toISOString().slice(0, 10), uploadedBy: me.id,
+        status: "Uploaded", uploadedAt: new Date().toISOString().slice(0, 10), uploadedBy: me.id,
       };
       db.documents.push(doc);
       db.timeline.push({ id: "t" + Date.now(), customerId: custId, title: `Document uploaded: ${type}`, at: new Date().toLocaleString(), by: me.id });
@@ -225,12 +252,41 @@ async function handleApi(req, res, pathname, query) {
     }
   }
 
+  // rename / re-tag an existing document, or delete it
+  const docMatch = pathname.match(/^\/api\/documents\/([^/]+)$/);
+  if (docMatch) {
+    const doc = db.documents.find((d) => d.id === docMatch[1]);
+    if (!doc) return send(res, 404, { error: "Document not found" });
+    const cust = db.customers.find((c) => c.id === doc.customerId);
+    if (cust && me.role !== "admin" && cust.assignedTo !== me.id) return send(res, 403, { error: "Not assigned to you" });
+
+    if (method === "PUT") {
+      const body = await readJSONBody(req);
+      if (typeof body.type === "string" && body.type.trim()) doc.type = body.type.trim();
+      writeDB(db);
+      return send(res, 200, doc);
+    }
+    if (method === "DELETE") {
+      const fpath = path.join(UPLOADS_DIR, doc.fileName);
+      if (fs.existsSync(fpath)) fs.unlinkSync(fpath);
+      db.documents = db.documents.filter((d) => d.id !== doc.id);
+      writeDB(db);
+      return send(res, 200, { deleted: true });
+    }
+  }
+
   if (pathname.startsWith("/api/uploads/") && method === "GET") {
     const fname = pathname.replace("/api/uploads/", "");
     const fpath = path.join(UPLOADS_DIR, fname);
     if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
     const data = fs.readFileSync(fpath);
-    res.writeHead(200, { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" });
+    const headers = { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" };
+    if (query.download) {
+      const doc = db.documents.find((d) => d.fileName === fname);
+      const downloadName = (doc && doc.originalName) || fname;
+      headers["Content-Disposition"] = `attachment; filename="${downloadName.replace(/"/g, "")}"`;
+    }
+    res.writeHead(200, headers);
     return res.end(data);
   }
 
