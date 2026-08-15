@@ -1,0 +1,202 @@
+{
+  "users": [
+    {
+      "id": "u1",
+      "name": "Vedant Admin",
+      "mobile": "9000000001",
+      "password": "admin123",
+      "role": "admin"
+    },
+    {
+      "id": "u2",
+      "name": "Staff Executive",
+      "mobile": "9000000002",
+      "password": "staff123",
+      "role": "staff"
+    }
+  ],
+  "stages": [
+    "Customer Registration",
+    "Loan / RTS",
+    "RTS Application",
+    "DCR",
+    "DCR Preparation",
+    "Installation Details",
+    "MSEDCL Inspection",
+    "Bank Verification",
+    "Subsidy Request",
+    "Subsidy Completed"
+  ],
+  "customers": [
+    {
+      "id": "c1",
+      "name": "Rahul Patil",
+      "mobile": "9478543110",
+      "address": "Ohule, Maharashtra",
+      "consumerNo": "MSEDCL-44210",
+      "capacity": "5kW",
+      "type": "Loan",
+      "step": 4,
+      "status": "rejected",
+      "remarks": "DCR received from MSEDCL",
+      "assignedTo": "u2",
+      "createdAt": "2024-05-10"
+    },
+    {
+      "id": "c2",
+      "name": "Sagar More",
+      "mobile": "9822011234",
+      "address": "Nashik, Maharashtra",
+      "consumerNo": "MSEDCL-33871",
+      "capacity": "5kW",
+      "type": "Cash",
+      "step": 10,
+      "status": "rejected",
+      "remarks": "Awaiting inspection slot",
+      "assignedTo": "u2",
+      "createdAt": "2024-04-02"
+    },
+    {
+      "id": "c3",
+      "name": "Sunil Jadhav",
+      "mobile": "9765432109",
+      "address": "Pune, Maharashtra",
+      "consumerNo": "MSEDCL-19023",
+      "capacity": "3kW",
+      "type": "Loan",
+      "step": 2,
+      "status": "pending",
+      "remarks": "Loan file under process",
+      "assignedTo": "u2",
+      "createdAt": "2024-06-01"
+    },
+    {
+      "id": "c4",
+      "name": "Akash Borse",
+      "mobile": "9012345678",
+      "address": "Jalgaon, Maharashtra",
+      "consumerNo": "MSEDCL-77410",
+      "capacity": "2kW",
+      "type": "Cash",
+      "step": 8,
+      "status": "in-progress",
+      "remarks": "Bank verification submitted",
+      "assignedTo": "u2",
+      "createdAt": "2024-03-18"
+    },
+    {
+      "id": "c5",
+      "name": "Mahesh Patil",
+      "mobile": "9922334455",
+      "address": "Dhule, Maharashtra",
+      "consumerNo": "MSEDCL-55129",
+      "capacity": "3kW",
+      "type": "Loan",
+      "step": 10,
+      "status": "completed",
+      "remarks": "Subsidy credited",
+      "assignedTo": "u2",
+      "createdAt": "2024-01-22"
+    },
+    {
+      "id": "c6",
+      "name": "Ramesh Pawar",
+      "mobile": "9887766554",
+      "address": "Nagpur, Maharashtra",
+      "consumerNo": "MSEDCL-88332",
+      "capacity": "3kW",
+      "type": "Cash",
+      "step": 3,
+      "status": "in-progress",
+      "remarks": "RTS application submitted",
+      "assignedTo": "u2",
+      "createdAt": "2024-06-20"
+    }
+  ],
+  "documents": [
+    {
+      "id": "d1",
+      "customerId": "c1",
+      "type": "Aadhaar Card",
+      "fileName": "aadhaar_rahul.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-10",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d2",
+      "customerId": "c1",
+      "type": "PAN Card",
+      "fileName": "pan_rahul.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-10",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d3",
+      "customerId": "c1",
+      "type": "Light Bill",
+      "fileName": "bill_rahul.pdf",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-11",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d4",
+      "customerId": "c1",
+      "type": "DCR Document",
+      "fileName": "dcr_rahul.pdf",
+      "status": "Pending",
+      "uploadedAt": null,
+      "uploadedBy": null
+    }
+  ],
+  "timeline": [
+    {
+      "id": "t1",
+      "customerId": "c1",
+      "title": "Customer Registered",
+      "at": "2024-05-10 02:45 PM",
+      "by": "u2"
+    },
+    {
+      "id": "t2",
+      "customerId": "c1",
+      "title": "Loan Sanctioned",
+      "at": "2024-05-14 10:00 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t3",
+      "customerId": "c1",
+      "title": "RTS Application Submitted",
+      "at": "2024-05-16 11:20 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t4",
+      "customerId": "c1",
+      "title": "DCR Received",
+      "at": "2024-05-18 02:30 PM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786684157646",
+      "customerId": "c1",
+      "title": "Stage updated → DCR (rejected)",
+      "at": "14/8/2026, 10:39:17 am",
+      "by": "u1"
+    },
+    {
+      "id": "t1786687480000",
+      "customerId": "c2",
+      "title": "Stage updated → Subsidy Completed (rejected)",
+      "at": "14/8/2026, 11:34:40 am",
+      "by": "u1"
+    }
+  ],
+  "sessions": {
+    "8fc1623b6271c1fb0cfd9bf7aa73815cc617b1a290af0050": "u1",
+    "05981b8526b8b58da4e74e7d6eba3f718fef536bb0bcebaa": "u1"
+  }
+}

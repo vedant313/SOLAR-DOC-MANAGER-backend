@@ -1,0 +1,272 @@
+/**
+ * Solar Doc Manager — shared backend (API only)
+ * Pure Node.js (http, fs, crypto) — zero external dependencies.
+ *
+ * Both the mobile/staff app and the admin website talk to THIS one server,
+ * so data (customers, stages, documents, timeline) is always in sync
+ * between them, no matter where each front-end is hosted.
+ *
+ * Run:  node server.js
+ * API base: http://localhost:3000/api/...
+ *
+ * Demo logins (seeded in data/db.json):
+ *   Admin  -> mobile 9000000001 / password admin123
+ *   Staff  -> mobile 9000000002 / password staff123
+ */
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const url = require("url");
+
+const PORT = process.env.PORT || 3000;
+const DB_PATH = path.join(__dirname, "data", "db.json");
+const UPLOADS_DIR = path.join(__dirname, "data", "uploads");
+
+// make sure the uploads folder exists (fresh clones won't have it, since git/zip don't keep empty dirs)
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+// ---------- tiny file-based "database" ----------
+function readDB() {
+  return JSON.parse(fs.readFileSync(DB_PATH, "utf8"));
+}
+function writeDB(db) {
+  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2));
+}
+
+// ---------- auth helpers ----------
+function newToken() {
+  return crypto.randomBytes(24).toString("hex");
+}
+function getUserFromReq(req, db) {
+  const auth = req.headers["authorization"] || "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7) : null;
+  if (!token || !db.sessions[token]) return null;
+  const userId = db.sessions[token];
+  return db.users.find((u) => u.id === userId) || null;
+}
+
+// ---------- naive "AI" document classifier ----------
+// Simulates OCR + auto-tagging by matching filename keywords.
+// (No internet in this environment to call a real OCR/vision API —
+// swap this function for a real OCR call in production.)
+function classifyDocument(fileName) {
+  const f = fileName.toLowerCase();
+  const rules = [
+    [/aadhaar|aadhar/, "Aadhaar Card"],
+    [/pan/, "PAN Card"],
+    [/bill|light/, "Light Bill"],
+    [/passbook|bank/, "Bank Passbook"],
+    [/quot/, "Quotation"],
+    [/rts/, "RTS Acknowledgement"],
+    [/dcr/, "DCR Document"],
+    [/install|panel|photo/, "Installation Photos"],
+  ];
+  for (const [re, label] of rules) {
+    if (re.test(f)) return { type: label, confidence: 0.92 };
+  }
+  return { type: "Unclassified", confidence: 0.3 };
+}
+
+// ---------- request body helpers ----------
+function readJSONBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (chunk) => (data += chunk));
+    req.on("end", () => {
+      if (!data) return resolve({});
+      try {
+        resolve(JSON.parse(data));
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+function send(res, status, body) {
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+  });
+  res.end(JSON.stringify(body));
+}
+
+// ---------- static file serving ----------
+const MIME = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css",
+  ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg", ".svg": "image/svg+xml", ".pdf": "application/pdf",
+};
+
+// ---------- route handler ----------
+async function handleApi(req, res, pathname, query) {
+  const db = readDB();
+  const method = req.method;
+
+  // ---- auth ----
+  if (pathname === "/api/login" && method === "POST") {
+    const body = await readJSONBody(req);
+    const user = db.users.find((u) => u.mobile === body.mobile && u.password === body.password);
+    if (!user) return send(res, 401, { error: "Invalid mobile number or password" });
+    const token = newToken();
+    db.sessions[token] = user.id;
+    writeDB(db);
+    return send(res, 200, { token, user: { id: user.id, name: user.name, role: user.role } });
+  }
+
+  // everything below requires auth
+  const me = getUserFromReq(req, db);
+  if (!me) return send(res, 401, { error: "Not authenticated" });
+
+  if (pathname === "/api/me" && method === "GET") {
+    return send(res, 200, { id: me.id, name: me.name, role: me.role });
+  }
+
+  if (pathname === "/api/stages" && method === "GET") {
+    return send(res, 200, db.stages);
+  }
+
+  // scope: staff only sees customers assigned to them
+  function visibleCustomers() {
+    return me.role === "admin" ? db.customers : db.customers.filter((c) => c.assignedTo === me.id);
+  }
+
+  if (pathname === "/api/stats" && method === "GET") {
+    const cs = visibleCustomers();
+    return send(res, 200, {
+      total: cs.length,
+      inProgress: cs.filter((c) => c.status === "in-progress").length,
+      completed: cs.filter((c) => c.status === "completed").length,
+      pending: cs.filter((c) => c.status === "pending").length,
+      stageWiseCounts: db.stages.map((_, i) => cs.filter((c) => c.step === i + 1).length),
+      actionRequired: cs.filter((c) => c.status === "rejected").length,
+    });
+  }
+
+  if (pathname === "/api/customers" && method === "GET") {
+    let cs = visibleCustomers();
+    if (query.search) {
+      const q = query.search.toLowerCase();
+      cs = cs.filter((c) => c.name.toLowerCase().includes(q) || c.mobile.includes(q));
+    }
+    if (query.status) cs = cs.filter((c) => c.status === query.status);
+    return send(res, 200, cs);
+  }
+
+  if (pathname === "/api/customers" && method === "POST") {
+    if (me.role !== "admin") return send(res, 403, { error: "Admin only" });
+    const body = await readJSONBody(req);
+    const c = {
+      id: "c" + (db.customers.length + 1) + "_" + crypto.randomBytes(3).toString("hex"),
+      name: body.name, mobile: body.mobile, address: body.address || "",
+      consumerNo: body.consumerNo || "", capacity: body.capacity || "",
+      type: body.type === "Cash" ? "Cash" : "Loan",
+      step: 1, status: "pending", remarks: "Customer registered",
+      assignedTo: body.assignedTo || me.id, createdAt: new Date().toISOString().slice(0, 10),
+    };
+    db.customers.push(c);
+    db.timeline.push({ id: "t" + Date.now(), customerId: c.id, title: "Customer Registered", at: new Date().toLocaleString(), by: me.id });
+    writeDB(db);
+    return send(res, 201, c);
+  }
+
+  const custMatch = pathname.match(/^\/api\/customers\/([^/]+)(\/(stage|documents|timeline))?$/);
+  if (custMatch) {
+    const custId = custMatch[1];
+    const sub = custMatch[3];
+    const cust = db.customers.find((c) => c.id === custId);
+    if (!cust) return send(res, 404, { error: "Customer not found" });
+    if (me.role !== "admin" && cust.assignedTo !== me.id) return send(res, 403, { error: "Not assigned to you" });
+
+    if (!sub && method === "GET") return send(res, 200, cust);
+
+    if (sub === "stage" && method === "PUT") {
+      const body = await readJSONBody(req);
+      if (body.step) cust.step = Math.max(1, Math.min(10, Number(body.step)));
+      if (body.status) cust.status = body.status;
+      if (typeof body.remarks === "string") cust.remarks = body.remarks;
+      db.timeline.push({
+        id: "t" + Date.now(), customerId: cust.id,
+        title: `Stage updated → ${db.stages[cust.step - 1]} (${cust.status})`,
+        at: new Date().toLocaleString(), by: me.id,
+      });
+      writeDB(db);
+      return send(res, 200, cust);
+    }
+
+    if (sub === "documents" && method === "GET") {
+      return send(res, 200, db.documents.filter((d) => d.customerId === custId));
+    }
+
+    if (sub === "documents" && method === "POST") {
+      const body = await readJSONBody(req); // { fileName, base64 }
+      if (!body.fileName || !body.base64) return send(res, 400, { error: "fileName and base64 required" });
+      const { type, confidence } = classifyDocument(body.fileName);
+      const savedName = `${custId}_${Date.now()}_${body.fileName}`;
+      fs.writeFileSync(path.join(UPLOADS_DIR, savedName), Buffer.from(body.base64, "base64"));
+      const doc = {
+        id: "d" + Date.now(), customerId: custId, type,
+        fileName: savedName, originalName: body.fileName,
+        status: confidence > 0.6 ? "Uploaded" : "Needs Confirmation",
+        confidence, uploadedAt: new Date().toISOString().slice(0, 10), uploadedBy: me.id,
+      };
+      db.documents.push(doc);
+      db.timeline.push({ id: "t" + Date.now(), customerId: custId, title: `Document uploaded: ${type}`, at: new Date().toLocaleString(), by: me.id });
+      writeDB(db);
+      return send(res, 201, doc);
+    }
+
+    if (sub === "timeline" && method === "GET") {
+      const items = db.timeline.filter((t) => t.customerId === custId).sort((a, b) => (a.id < b.id ? 1 : -1));
+      return send(res, 200, items);
+    }
+  }
+
+  if (pathname.startsWith("/api/uploads/") && method === "GET") {
+    const fname = pathname.replace("/api/uploads/", "");
+    const fpath = path.join(UPLOADS_DIR, fname);
+    if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
+    const data = fs.readFileSync(fpath);
+    res.writeHead(200, { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" });
+    return res.end(data);
+  }
+
+  return send(res, 404, { error: "Unknown endpoint" });
+}
+
+// ---------- server ----------
+const server = http.createServer(async (req, res) => {
+  const parsed = url.parse(req.url, true);
+  const pathname = parsed.pathname;
+
+  // CORS preflight
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, {
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    });
+    return res.end();
+  }
+
+  try {
+    if (pathname.startsWith("/api/")) {
+      await handleApi(req, res, pathname, parsed.query);
+    } else if (pathname === "/" || pathname === "/health") {
+      send(res, 200, { status: "ok", service: "Solar Doc Manager backend", note: "This server only serves /api/... — deploy the mobile-app and website packages separately and point them at this URL." });
+    } else {
+      send(res, 404, { error: "Not found — this server only serves /api/... endpoints" });
+    }
+  } catch (err) {
+    console.error(err);
+    send(res, 500, { error: "Server error", detail: err.message });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`Solar Doc Manager backend running → http://localhost:${PORT}/api/...`);
+  console.log(`Point your mobile-app and website config.js at this URL.`);
+});
