@@ -1,0 +1,297 @@
+{
+  "users": [
+    {
+      "id": "u1",
+      "name": "Vedant Admin",
+      "mobile": "9000000001",
+      "password": "admin123",
+      "role": "admin"
+    },
+    {
+      "id": "u2",
+      "name": "Staff Executive",
+      "mobile": "9000000002",
+      "password": "staff123",
+      "role": "staff"
+    }
+  ],
+  "stages": [
+    "Customer Registration",
+    "Loan / RTS",
+    "RTS Application",
+    "DCR",
+    "DCR Preparation",
+    "Installation Details",
+    "MSEDCL Inspection",
+    "Bank Verification",
+    "Subsidy Request",
+    "Subsidy Completed"
+  ],
+  "customers": [
+    {
+      "id": "c1",
+      "name": "Rahul Patil",
+      "mobile": "9478543110",
+      "address": "Ohule, Maharashtra",
+      "consumerNo": "MSEDCL-44210",
+      "capacity": "5kW",
+      "type": "Loan",
+      "step": 4,
+      "status": "in-progress",
+      "remarks": "DCR received from MSEDCL",
+      "assignedTo": "u2",
+      "createdAt": "2024-05-10"
+    },
+    {
+      "id": "c2",
+      "name": "Sagar More",
+      "mobile": "9822011234",
+      "address": "Nashik, Maharashtra",
+      "consumerNo": "MSEDCL-33871",
+      "capacity": "5kW",
+      "type": "Cash",
+      "step": 7,
+      "status": "in-progress",
+      "remarks": "Awaiting inspection slot",
+      "assignedTo": "u2",
+      "createdAt": "2024-04-02"
+    },
+    {
+      "id": "c3",
+      "name": "Sunil Jadhav",
+      "mobile": "9765432109",
+      "address": "Pune, Maharashtra",
+      "consumerNo": "MSEDCL-19023",
+      "capacity": "3kW",
+      "type": "Loan",
+      "step": 2,
+      "status": "pending",
+      "remarks": "Loan file under process",
+      "assignedTo": "u2",
+      "createdAt": "2024-06-01"
+    },
+    {
+      "id": "c4",
+      "name": "Akash Borse",
+      "mobile": "9012345678",
+      "address": "Jalgaon, Maharashtra",
+      "consumerNo": "MSEDCL-77410",
+      "capacity": "2kW",
+      "type": "Cash",
+      "step": 8,
+      "status": "in-progress",
+      "remarks": "Bank verification submitted",
+      "assignedTo": "u2",
+      "createdAt": "2024-03-18"
+    },
+    {
+      "id": "c5",
+      "name": "Mahesh Patil",
+      "mobile": "9922334455",
+      "address": "Dhule, Maharashtra",
+      "consumerNo": "MSEDCL-55129",
+      "capacity": "3kW",
+      "type": "Loan",
+      "step": 10,
+      "status": "completed",
+      "remarks": "Subsidy credited",
+      "assignedTo": "u2",
+      "createdAt": "2024-01-22"
+    },
+    {
+      "id": "c6",
+      "name": "Ramesh Pawar",
+      "mobile": "9887766554",
+      "address": "Nagpur, Maharashtra",
+      "consumerNo": "MSEDCL-88332",
+      "capacity": "3kW",
+      "type": "Cash",
+      "step": 3,
+      "status": "in-progress",
+      "remarks": "RTS application submitted",
+      "assignedTo": "u2",
+      "createdAt": "2024-06-20"
+    },
+    {
+      "id": "c7_8506e1",
+      "name": "Test Staff Customer",
+      "mobile": "9199999999",
+      "email": "updated@test.com",
+      "address": "New Address",
+      "consumerNo": "",
+      "capacity": "4kW",
+      "type": "Loan",
+      "step": 1,
+      "status": "pending",
+      "remarks": "Customer registered",
+      "assignedTo": "u2",
+      "createdAt": "2026-08-15"
+    },
+    {
+      "id": "c8_a3bb4e",
+      "name": "E2E Test Customer",
+      "mobile": "9888800000",
+      "email": "e2e@test.com",
+      "address": "Test City",
+      "consumerNo": "",
+      "capacity": "3kW",
+      "type": "Cash",
+      "step": 1,
+      "status": "pending",
+      "remarks": "Customer registered",
+      "assignedTo": "u2",
+      "createdAt": "2026-08-15"
+    }
+  ],
+  "documents": [
+    {
+      "id": "d1",
+      "customerId": "c1",
+      "type": "Aadhaar Card",
+      "fileName": "aadhaar_rahul.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-10",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d2",
+      "customerId": "c1",
+      "type": "PAN Card",
+      "fileName": "pan_rahul.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-10",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d3",
+      "customerId": "c1",
+      "type": "Light Bill",
+      "fileName": "bill_rahul.pdf",
+      "status": "Uploaded",
+      "uploadedAt": "2024-05-11",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d4",
+      "customerId": "c1",
+      "type": "DCR Document",
+      "fileName": "dcr_rahul.pdf",
+      "status": "Pending",
+      "uploadedAt": null,
+      "uploadedBy": null
+    },
+    {
+      "id": "d1786795147483",
+      "customerId": "c8_a3bb4e",
+      "type": "Aadhaar Card",
+      "fileName": "c8_a3bb4e_1786795147483_IMG_2384.jpg",
+      "originalName": "IMG_2384.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2026-08-15",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d1786795147491",
+      "customerId": "c8_a3bb4e",
+      "type": "Solar Panel Serial Plate",
+      "fileName": "c8_a3bb4e_1786795147491_IMG_2385.jpg",
+      "originalName": "IMG_2385.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2026-08-15",
+      "uploadedBy": "u2"
+    },
+    {
+      "id": "d1786795147498",
+      "customerId": "c8_a3bb4e",
+      "type": "Electricity NOC Letter",
+      "fileName": "c8_a3bb4e_1786795147497_IMG_2386.jpg",
+      "originalName": "IMG_2386.jpg",
+      "status": "Uploaded",
+      "uploadedAt": "2026-08-15",
+      "uploadedBy": "u2"
+    }
+  ],
+  "timeline": [
+    {
+      "id": "t1",
+      "customerId": "c1",
+      "title": "Customer Registered",
+      "at": "2024-05-10 02:45 PM",
+      "by": "u2"
+    },
+    {
+      "id": "t2",
+      "customerId": "c1",
+      "title": "Loan Sanctioned",
+      "at": "2024-05-14 10:00 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t3",
+      "customerId": "c1",
+      "title": "RTS Application Submitted",
+      "at": "2024-05-16 11:20 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t4",
+      "customerId": "c1",
+      "title": "DCR Received",
+      "at": "2024-05-18 02:30 PM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786794935378",
+      "customerId": "c7_8506e1",
+      "title": "Customer Registered",
+      "at": "8/15/2026, 11:55:35 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786794941101",
+      "customerId": "c7_8506e1",
+      "title": "Document uploaded: Panel Number Plate",
+      "at": "8/15/2026, 11:55:41 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786795147438",
+      "customerId": "c8_a3bb4e",
+      "title": "Customer Registered",
+      "at": "8/15/2026, 11:59:07 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786795147484",
+      "customerId": "c8_a3bb4e",
+      "title": "Document uploaded: Aadhaar Card",
+      "at": "8/15/2026, 11:59:07 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786795147491",
+      "customerId": "c8_a3bb4e",
+      "title": "Document uploaded: Panel Number Plate",
+      "at": "8/15/2026, 11:59:07 AM",
+      "by": "u2"
+    },
+    {
+      "id": "t1786795147498",
+      "customerId": "c8_a3bb4e",
+      "title": "Document uploaded: Electricity NOC Letter",
+      "at": "8/15/2026, 11:59:07 AM",
+      "by": "u2"
+    }
+  ],
+  "sessions": {
+    "5eb44b1bba71d7e93f00a716b3fd69b73698dd4a0a2fe8ce": "u2",
+    "b398dfbf69c166e91a150ce57f735c52fdb92838ef2eaee0": "u2",
+    "dfc146330dd0b1643a670f0e54cd9b0416db6877e4e3f3b7": "u2",
+    "50c044feb63469305fd3ee67378629c82037ae875679ea41": "u2",
+    "49504af6cac6d61cea2354d0889461a44e6115f31b97b7f9": "u2",
+    "a6448542a3fbdbc76b289ecee7d7c3451e076cc098c1e7aa": "u2",
+    "bad6cca86a1d2b96ab0f8274503cfe1feb4203b961e557c9": "u2",
+    "e348706abce7fbdc071fa254b06b8baaf40aea10ebe00980": "u1",
+    "5c3119eb024c1f321c6dca9eddcababff921cdfbd3f9dc7b": "u1"
+  }
+}
