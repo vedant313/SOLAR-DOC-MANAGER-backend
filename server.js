@@ -18,82 +18,28 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const url = require("url");
+const { createClient } = require("@supabase/supabase-js");
 
 const PORT = process.env.PORT || 3000;
 const DB_PATH = path.join(__dirname, "data", "db.json");
-const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
-const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const UPLOADS_DIR = path.join(__dirname, "data", "uploads");
+const SUPABASE_URL = process.env.SUPABASE_URL || "";
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "documents";
+const supabase = SUPABASE_URL && SUPABASE_SECRET_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_SECRET_KEY, { auth: { persistSession: false } })
+  : null;
 
-function assertStorageConfigured() {
-  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
-    throw new Error("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY.");
+// Legacy local folder is kept only for backwards compatibility with old files.
+// New uploads go to Supabase Storage so Render's ephemeral disk is not used.
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+function requireSupabase() {
+  if (!supabase) {
+    const err = new Error("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY in Render Environment.");
+    err.code = "SUPABASE_NOT_CONFIGURED";
+    throw err;
   }
-}
-
-async function supabaseStorageRequest(method, endpoint, body, contentType) {
-  assertStorageConfigured();
-  const headers = {
-    Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
-    apikey: SUPABASE_SECRET_KEY,
-  };
-  if (body !== undefined) {
-    headers["Content-Type"] = contentType || "application/json";
-  }
-  const response = await fetch(`${SUPABASE_URL}/storage/v1${endpoint}`, {
-    method, headers, body,
-  });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`Supabase Storage ${method} ${endpoint} failed (${response.status}): ${text}`);
-  }
-  return text ? JSON.parse(text) : {};
-}
-
-function storagePathFor(customerId, fileName) {
-  const safeName = String(fileName || "file")
-    .replace(/[^a-zA-Z0-9._-]/g, "_")
-    .replace(/_+/g, "_");
-  return `${customerId}/${Date.now()}_${crypto.randomBytes(4).toString("hex")}_${safeName}`;
-}
-
-function mimeTypeFor(fileName) {
-  const ext = path.extname(String(fileName || "")).toLowerCase();
-  return ({
-    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
-    ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf",
-    ".txt": "text/plain", ".doc": "application/msword",
-    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ".xls": "application/vnd.ms-excel",
-    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  })[ext] || "application/octet-stream";
-}
-
-async function uploadToSupabase(storagePath, buffer, contentType) {
-  return supabaseStorageRequest(
-    "POST",
-    `/object/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`,
-    buffer,
-    contentType
-  );
-}
-
-async function deleteFromSupabase(storagePath) {
-  if (!storagePath) return;
-  return supabaseStorageRequest(
-    "DELETE",
-    `/object/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`
-  );
-}
-
-async function createSignedSupabaseUrl(storagePath, expiresIn = 300) {
-  const result = await supabaseStorageRequest(
-    "POST",
-    `/object/sign/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`,
-    JSON.stringify({ expiresIn })
-  );
-  if (!result.signedURL) throw new Error("Supabase did not return a signed URL");
-  return `${SUPABASE_URL}/storage/v1${result.signedURL}`;
 }
 
 // ---------- tiny file-based "database" ----------
@@ -294,7 +240,12 @@ async function handleApi(req, res, pathname, query) {
     }
 
     if (sub === "documents" && method === "GET") {
-      return send(res, 200, db.documents.filter((d) => d.customerId === custId));
+      const docs = db.documents.filter((d) => d.customerId === custId).map((d) => ({
+        ...d,
+        // Frontends can use this authenticated endpoint later to request a fresh URL.
+        fileUrl: `/api/uploads/${encodeURIComponent(d.fileName)}`,
+      }));
+      return send(res, 200, docs);
     }
 
     if (sub === "documents" && method === "POST") {
@@ -303,12 +254,31 @@ async function handleApi(req, res, pathname, query) {
       const guess = classifyDocument(body.fileName);
       // the uploader's chosen type always wins — the classifier is only a fallback suggestion
       const type = body.type && body.type.trim() ? body.type.trim() : guess.type;
+      requireSupabase();
+      const safeOriginalName = path.basename(String(body.fileName)).replace(/[^a-zA-Z0-9._-]/g, "_");
+      const savedName = `${custId}_${Date.now()}_${safeOriginalName}`;
+      const storagePath = `${custId}/${savedName}`;
       const fileBuffer = Buffer.from(body.base64, "base64");
-      const storagePath = storagePathFor(custId, body.fileName);
-      await uploadToSupabase(storagePath, fileBuffer, mimeTypeFor(body.fileName));
+      const contentType = typeof body.mimeType === "string" && body.mimeType.trim()
+        ? body.mimeType.trim()
+        : "application/octet-stream";
+
+      const { error: uploadError } = await supabase.storage
+        .from(SUPABASE_BUCKET)
+        .upload(storagePath, fileBuffer, {
+          contentType,
+          upsert: false,
+        });
+
+      if (uploadError) {
+        console.error("Supabase upload failed:", uploadError);
+        return send(res, 502, { error: "Document upload failed", detail: uploadError.message });
+      }
+
       const doc = {
         id: "d" + Date.now(), customerId: custId, type,
-        fileName: storagePath, storagePath, originalName: body.fileName,
+        fileName: savedName, originalName: body.fileName,
+        storagePath, storageBucket: SUPABASE_BUCKET, contentType,
         status: "Uploaded", uploadedAt: new Date().toISOString().slice(0, 10), uploadedBy: me.id,
       };
       db.documents.push(doc);
@@ -338,8 +308,19 @@ async function handleApi(req, res, pathname, query) {
       return send(res, 200, doc);
     }
     if (method === "DELETE") {
-      if (doc.storagePath) {
-        await deleteFromSupabase(doc.storagePath);
+      if (doc.storagePath && doc.storageBucket) {
+        requireSupabase();
+        const { error: deleteError } = await supabase.storage
+          .from(doc.storageBucket)
+          .remove([doc.storagePath]);
+        if (deleteError) {
+          console.error("Supabase delete failed:", deleteError);
+          return send(res, 502, { error: "Document delete failed", detail: deleteError.message });
+        }
+      } else {
+        // Backwards compatibility for documents created before Supabase migration.
+        const fpath = path.join(UPLOADS_DIR, doc.fileName);
+        if (fs.existsSync(fpath)) fs.unlinkSync(fpath);
       }
       db.documents = db.documents.filter((d) => d.id !== doc.id);
       writeDB(db);
@@ -349,32 +330,36 @@ async function handleApi(req, res, pathname, query) {
 
   if (pathname.startsWith("/api/uploads/") && method === "GET") {
     const fname = decodeURIComponent(pathname.replace("/api/uploads/", ""));
-    const doc = db.documents.find((d) => d.fileName === fname || d.storagePath === fname);
-    if (!doc) return send(res, 404, { error: "Document not found" });
+    const doc = db.documents.find((d) => d.fileName === fname);
+    if (!doc) return send(res, 404, { error: "not found" });
 
-    // New documents live in the private Supabase bucket. Return a short-lived
-    // signed URL so the browser can view/download the file without exposing
-    // the bucket publicly. Legacy local files are supported only if they still exist.
-    if (doc.storagePath) {
-      const signedUrl = await createSignedSupabaseUrl(doc.storagePath, 300);
-      const finalUrl = query.download
-        ? `${signedUrl}${signedUrl.includes("?") ? "&" : "?"}download=${encodeURIComponent(doc.originalName || "download")}`
-        : signedUrl;
-      res.writeHead(302, { Location: finalUrl, "Cache-Control": "private, no-store" });
+    // New documents live in private Supabase Storage. Return a short-lived signed URL.
+    if (doc.storagePath && doc.storageBucket) {
+      requireSupabase();
+      const { data, error } = await supabase.storage
+        .from(doc.storageBucket)
+        .createSignedUrl(doc.storagePath, 300, {
+          download: query.download ? (doc.originalName || doc.fileName) : undefined,
+        });
+      if (error || !data?.signedUrl) {
+        console.error("Supabase signed URL failed:", error);
+        return send(res, 502, { error: "Could not create document URL" });
+      }
+      res.writeHead(302, { Location: data.signedUrl, "Cache-Control": "no-store" });
       return res.end();
     }
 
-    const legacyDir = path.join(__dirname, "data", "uploads");
-    const fpath = path.join(legacyDir, path.basename(fname));
-    if (!fpath.startsWith(legacyDir) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
-    const data = fs.readFileSync(fpath);
-    const headers = { "Content-Type": mimeTypeFor(doc.originalName || fname), "Access-Control-Allow-Origin": "*" };
+    // Backwards compatibility for old local files.
+    const fpath = path.join(UPLOADS_DIR, fname);
+    if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
+    const fileData = fs.readFileSync(fpath);
+    const headers = { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" };
     if (query.download) {
       const downloadName = doc.originalName || fname;
       headers["Content-Disposition"] = `attachment; filename="${downloadName.replace(/"/g, "")}"`;
     }
     res.writeHead(200, headers);
-    return res.end(data);
+    return res.end(fileData);
   }
 
   return send(res, 404, { error: "Unknown endpoint" });
