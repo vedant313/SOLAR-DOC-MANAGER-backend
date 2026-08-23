@@ -240,11 +240,32 @@ async function handleApi(req, res, pathname, query) {
     }
 
     if (sub === "documents" && method === "GET") {
-      const docs = db.documents.filter((d) => d.customerId === custId).map((d) => ({
-        ...d,
-        // Frontends can use this authenticated endpoint later to request a fresh URL.
-        fileUrl: `/api/uploads/${encodeURIComponent(d.fileName)}`,
-      }));
+      const docs = [];
+      for (const d of db.documents.filter((d) => d.customerId === custId)) {
+        let fileUrl = `/api/uploads/${encodeURIComponent(d.fileName)}`;
+
+        // The browser/app cannot add the Authorization header when it opens
+        // a normal file URL. For private Supabase Storage, give the frontend
+        // a short-lived signed URL instead. This keeps the bucket private while
+        // allowing "View Document" to open directly in a browser/webview.
+        if (d.storagePath && d.storageBucket) {
+          requireSupabase();
+          const { data, error } = await supabase.storage
+            .from(d.storageBucket)
+            .createSignedUrl(d.storagePath, 300);
+
+          if (error || !data?.signedUrl) {
+            console.error("Supabase signed URL failed:", error);
+            return send(res, 502, {
+              error: "Could not create document URL",
+              detail: error?.message || "Signed URL missing",
+            });
+          }
+          fileUrl = data.signedUrl;
+        }
+
+        docs.push({ ...d, fileUrl });
+      }
       return send(res, 200, docs);
     }
 

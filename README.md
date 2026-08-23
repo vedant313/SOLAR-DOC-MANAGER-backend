@@ -22,7 +22,7 @@ New document uploads are stored in:
 
 `documents/<customerId>/<generated-file-name>`
 
-The backend stores the Supabase storage path in `db.json` and creates 5-minute signed URLs for `/api/uploads/<fileName>`.
+The backend stores the Supabase storage path in `db.json` and returns 5-minute signed Supabase URLs in the document list, so View Document works directly in browsers/webviews without exposing the bucket publicly.
 
 Delete operations remove the file from Supabase Storage before removing the document record.
 
