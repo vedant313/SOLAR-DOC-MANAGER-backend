@@ -21,10 +21,80 @@ const url = require("url");
 
 const PORT = process.env.PORT || 3000;
 const DB_PATH = path.join(__dirname, "data", "db.json");
-const UPLOADS_DIR = path.join(__dirname, "data", "uploads");
+const SUPABASE_URL = (process.env.SUPABASE_URL || "").replace(/\/$/, "");
+const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || "";
+const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "documents";
 
-// make sure the uploads folder exists (fresh clones won't have it, since git/zip don't keep empty dirs)
-fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+function assertStorageConfigured() {
+  if (!SUPABASE_URL || !SUPABASE_SECRET_KEY) {
+    throw new Error("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY.");
+  }
+}
+
+async function supabaseStorageRequest(method, endpoint, body, contentType) {
+  assertStorageConfigured();
+  const headers = {
+    Authorization: `Bearer ${SUPABASE_SECRET_KEY}`,
+    apikey: SUPABASE_SECRET_KEY,
+  };
+  if (body !== undefined) {
+    headers["Content-Type"] = contentType || "application/json";
+  }
+  const response = await fetch(`${SUPABASE_URL}/storage/v1${endpoint}`, {
+    method, headers, body,
+  });
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`Supabase Storage ${method} ${endpoint} failed (${response.status}): ${text}`);
+  }
+  return text ? JSON.parse(text) : {};
+}
+
+function storagePathFor(customerId, fileName) {
+  const safeName = String(fileName || "file")
+    .replace(/[^a-zA-Z0-9._-]/g, "_")
+    .replace(/_+/g, "_");
+  return `${customerId}/${Date.now()}_${crypto.randomBytes(4).toString("hex")}_${safeName}`;
+}
+
+function mimeTypeFor(fileName) {
+  const ext = path.extname(String(fileName || "")).toLowerCase();
+  return ({
+    ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+    ".webp": "image/webp", ".gif": "image/gif", ".pdf": "application/pdf",
+    ".txt": "text/plain", ".doc": "application/msword",
+    ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".xls": "application/vnd.ms-excel",
+    ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  })[ext] || "application/octet-stream";
+}
+
+async function uploadToSupabase(storagePath, buffer, contentType) {
+  return supabaseStorageRequest(
+    "POST",
+    `/object/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`,
+    buffer,
+    contentType
+  );
+}
+
+async function deleteFromSupabase(storagePath) {
+  if (!storagePath) return;
+  return supabaseStorageRequest(
+    "DELETE",
+    `/object/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`
+  );
+}
+
+async function createSignedSupabaseUrl(storagePath, expiresIn = 300) {
+  const result = await supabaseStorageRequest(
+    "POST",
+    `/object/sign/${encodeURIComponent(SUPABASE_BUCKET)}/${storagePath.split("/").map(encodeURIComponent).join("/")}`,
+    JSON.stringify({ expiresIn })
+  );
+  if (!result.signedURL) throw new Error("Supabase did not return a signed URL");
+  return `${SUPABASE_URL}/storage/v1${result.signedURL}`;
+}
 
 // ---------- tiny file-based "database" ----------
 function readDB() {
@@ -233,11 +303,12 @@ async function handleApi(req, res, pathname, query) {
       const guess = classifyDocument(body.fileName);
       // the uploader's chosen type always wins — the classifier is only a fallback suggestion
       const type = body.type && body.type.trim() ? body.type.trim() : guess.type;
-      const savedName = `${custId}_${Date.now()}_${body.fileName}`;
-      fs.writeFileSync(path.join(UPLOADS_DIR, savedName), Buffer.from(body.base64, "base64"));
+      const fileBuffer = Buffer.from(body.base64, "base64");
+      const storagePath = storagePathFor(custId, body.fileName);
+      await uploadToSupabase(storagePath, fileBuffer, mimeTypeFor(body.fileName));
       const doc = {
         id: "d" + Date.now(), customerId: custId, type,
-        fileName: savedName, originalName: body.fileName,
+        fileName: storagePath, storagePath, originalName: body.fileName,
         status: "Uploaded", uploadedAt: new Date().toISOString().slice(0, 10), uploadedBy: me.id,
       };
       db.documents.push(doc);
@@ -267,8 +338,9 @@ async function handleApi(req, res, pathname, query) {
       return send(res, 200, doc);
     }
     if (method === "DELETE") {
-      const fpath = path.join(UPLOADS_DIR, doc.fileName);
-      if (fs.existsSync(fpath)) fs.unlinkSync(fpath);
+      if (doc.storagePath) {
+        await deleteFromSupabase(doc.storagePath);
+      }
       db.documents = db.documents.filter((d) => d.id !== doc.id);
       writeDB(db);
       return send(res, 200, { deleted: true });
@@ -276,14 +348,29 @@ async function handleApi(req, res, pathname, query) {
   }
 
   if (pathname.startsWith("/api/uploads/") && method === "GET") {
-    const fname = pathname.replace("/api/uploads/", "");
-    const fpath = path.join(UPLOADS_DIR, fname);
-    if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
+    const fname = decodeURIComponent(pathname.replace("/api/uploads/", ""));
+    const doc = db.documents.find((d) => d.fileName === fname || d.storagePath === fname);
+    if (!doc) return send(res, 404, { error: "Document not found" });
+
+    // New documents live in the private Supabase bucket. Return a short-lived
+    // signed URL so the browser can view/download the file without exposing
+    // the bucket publicly. Legacy local files are supported only if they still exist.
+    if (doc.storagePath) {
+      const signedUrl = await createSignedSupabaseUrl(doc.storagePath, 300);
+      const finalUrl = query.download
+        ? `${signedUrl}${signedUrl.includes("?") ? "&" : "?"}download=${encodeURIComponent(doc.originalName || "download")}`
+        : signedUrl;
+      res.writeHead(302, { Location: finalUrl, "Cache-Control": "private, no-store" });
+      return res.end();
+    }
+
+    const legacyDir = path.join(__dirname, "data", "uploads");
+    const fpath = path.join(legacyDir, path.basename(fname));
+    if (!fpath.startsWith(legacyDir) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
     const data = fs.readFileSync(fpath);
-    const headers = { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" };
+    const headers = { "Content-Type": mimeTypeFor(doc.originalName || fname), "Access-Control-Allow-Origin": "*" };
     if (query.download) {
-      const doc = db.documents.find((d) => d.fileName === fname);
-      const downloadName = (doc && doc.originalName) || fname;
+      const downloadName = doc.originalName || fname;
       headers["Content-Disposition"] = `attachment; filename="${downloadName.replace(/"/g, "")}"`;
     }
     res.writeHead(200, headers);

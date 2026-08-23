@@ -1,0 +1,24 @@
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "This is the shared API server. **Deploy only this once** \u2014 both the mobile app and the admin website will talk to it, which is what keeps their data in sync (an update on the website shows up in the app, and vice versa).",
+  "main": "server.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vedant313/SOLAR-DOC-MANAGER-backend.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/vedant313/SOLAR-DOC-MANAGER-backend/issues"
+  },
+  "homepage": "https://github.com/vedant313/SOLAR-DOC-MANAGER-backend#readme",
+  "engines": {
+    "node": ">=18"
+  }
+}
