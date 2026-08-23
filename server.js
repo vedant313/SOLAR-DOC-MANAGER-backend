@@ -262,6 +262,42 @@ async function handleApi(req, res, pathname, query) {
       return send(res, 200, cust);
     }
 
+    // Customer deletion is intentionally admin-only because it is irreversible.
+    // Remove all associated files from private Supabase Storage first, then
+    // remove the customer, documents and timeline records from the database.
+    if (!sub && method === "DELETE") {
+      if (me.role !== "admin") return send(res, 403, { error: "Admin access required" });
+
+      const customerDocs = db.documents.filter((d) => d.customerId === custId);
+      const byBucket = {};
+      for (const d of customerDocs) {
+        if (d.storagePath && d.storageBucket) {
+          if (!byBucket[d.storageBucket]) byBucket[d.storageBucket] = [];
+          byBucket[d.storageBucket].push(d.storagePath);
+        } else if (d.fileName) {
+          const fpath = path.join(UPLOADS_DIR, d.fileName);
+          if (fpath.startsWith(UPLOADS_DIR) && fs.existsSync(fpath)) {
+            try { fs.unlinkSync(fpath); } catch (e) { console.error("Legacy file delete failed:", e); }
+          }
+        }
+      }
+
+      requireSupabase();
+      for (const [bucket, paths] of Object.entries(byBucket)) {
+        const { error } = await supabase.storage.from(bucket).remove(paths);
+        if (error) {
+          console.error("Supabase customer file delete failed:", error);
+          return send(res, 502, { error: "Customer documents could not be deleted", detail: error.message });
+        }
+      }
+
+      db.documents = db.documents.filter((d) => d.customerId !== custId);
+      db.timeline = db.timeline.filter((t) => t.customerId !== custId);
+      db.customers = db.customers.filter((c) => c.id !== custId);
+      writeDB(db);
+      return send(res, 200, { deleted: true, customerId: custId, documentsDeleted: customerDocs.length });
+    }
+
     if (sub === "stage" && method === "PUT") {
       const body = await readJSONBody(req);
       if (body.step) cust.step = Math.max(1, Math.min(10, Number(body.step)));
