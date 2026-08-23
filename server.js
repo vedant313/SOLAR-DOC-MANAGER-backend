@@ -143,7 +143,44 @@ async function handleApi(req, res, pathname, query) {
     return send(res, 200, { token, user: { id: user.id, name: user.name, role: user.role } });
   }
 
-  // everything below requires auth
+  // Direct document URLs opened by a browser/webview cannot carry the
+  // Authorization header. Handle document redirects BEFORE the normal API
+  // auth gate. The redirect itself points to a short-lived Supabase signed URL.
+  // IMPORTANT: this route is intentionally limited to files whose metadata is
+  // already stored in our DB; the actual bucket remains private.
+  if (pathname.startsWith("/api/uploads/") && method === "GET") {
+    const fname = decodeURIComponent(pathname.replace("/api/uploads/", ""));
+    const doc = db.documents.find((d) => d.fileName === fname);
+    if (!doc) return send(res, 404, { error: "not found" });
+
+    if (doc.storagePath && doc.storageBucket) {
+      requireSupabase();
+      const { data, error } = await supabase.storage
+        .from(doc.storageBucket)
+        .createSignedUrl(doc.storagePath, 300, {
+          download: query.download ? (doc.originalName || doc.fileName) : undefined,
+        });
+      if (error || !data?.signedUrl) {
+        console.error("Supabase signed URL failed:", error);
+        return send(res, 502, { error: "Could not create document URL" });
+      }
+      res.writeHead(302, { Location: data.signedUrl, "Cache-Control": "no-store" });
+      return res.end();
+    }
+
+    const fpath = path.join(UPLOADS_DIR, fname);
+    if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
+    const fileData = fs.readFileSync(fpath);
+    const headers = { "Content-Type": doc.contentType || "application/octet-stream", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+    if (query.download) {
+      const downloadName = doc.originalName || fname;
+      headers["Content-Disposition"] = `attachment; filename="${downloadName.replace(/"/g, "")}"`;
+    }
+    res.writeHead(200, headers);
+    return res.end(fileData);
+  }
+
+  // everything else below requires auth
   const me = getUserFromReq(req, db);
   if (!me) return send(res, 401, { error: "Not authenticated" });
 
@@ -349,39 +386,6 @@ async function handleApi(req, res, pathname, query) {
     }
   }
 
-  if (pathname.startsWith("/api/uploads/") && method === "GET") {
-    const fname = decodeURIComponent(pathname.replace("/api/uploads/", ""));
-    const doc = db.documents.find((d) => d.fileName === fname);
-    if (!doc) return send(res, 404, { error: "not found" });
-
-    // New documents live in private Supabase Storage. Return a short-lived signed URL.
-    if (doc.storagePath && doc.storageBucket) {
-      requireSupabase();
-      const { data, error } = await supabase.storage
-        .from(doc.storageBucket)
-        .createSignedUrl(doc.storagePath, 300, {
-          download: query.download ? (doc.originalName || doc.fileName) : undefined,
-        });
-      if (error || !data?.signedUrl) {
-        console.error("Supabase signed URL failed:", error);
-        return send(res, 502, { error: "Could not create document URL" });
-      }
-      res.writeHead(302, { Location: data.signedUrl, "Cache-Control": "no-store" });
-      return res.end();
-    }
-
-    // Backwards compatibility for old local files.
-    const fpath = path.join(UPLOADS_DIR, fname);
-    if (!fpath.startsWith(UPLOADS_DIR) || !fs.existsSync(fpath)) return send(res, 404, { error: "not found" });
-    const fileData = fs.readFileSync(fpath);
-    const headers = { "Content-Type": "application/octet-stream", "Access-Control-Allow-Origin": "*" };
-    if (query.download) {
-      const downloadName = doc.originalName || fname;
-      headers["Content-Disposition"] = `attachment; filename="${downloadName.replace(/"/g, "")}"`;
-    }
-    res.writeHead(200, headers);
-    return res.end(fileData);
-  }
 
   return send(res, 404, { error: "Unknown endpoint" });
 }
