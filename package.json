@@ -1,21 +1,14 @@
 {
   "name": "backend",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "This is the shared API server for Solar Doc Manager.",
   "main": "server.js",
   "scripts": {
-    "build": "node patch-server-otp.js && npm install",
-    "start": "node server.js"
+    "build": "npm install",
+    "start": "node access-proxy.js"
   },
-  "engines": {
-    "node": ">=18"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/vedant313/SOLAR-DOC-MANAGER-backend.git"
-  },
+  "engines": {"node": ">=18"},
+  "repository": {"type": "git", "url": "git+https://github.com/vedant313/SOLAR-DOC-MANAGER-backend.git"},
   "license": "ISC",
-  "dependencies": {
-    "@supabase/supabase-js": "^2.57.0"
-  }
+  "dependencies": {"@supabase/supabase-js": "^2.57.0"}
 }
