@@ -1,22 +1,20 @@
 {
   "name": "backend",
-  "version": "1.0.0",
-  "description": "This is the shared API server. **Deploy only this once** \u2014 both the mobile app and the admin website will talk to it, which is what keeps their data in sync (an update on the website shows up in the app, and vice versa).",
+  "version": "1.0.1",
+  "description": "This is the shared API server for Solar Doc Manager.",
   "main": "server.js",
   "scripts": {
+    "build": "node patch-server-otp.js && npm install",
     "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/vedant313/SOLAR-DOC-MANAGER-backend.git"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
-  "bugs": {
-    "url": "https://github.com/vedant313/SOLAR-DOC-MANAGER-backend/issues"
-  },
-  "homepage": "https://github.com/vedant313/SOLAR-DOC-MANAGER-backend#readme",
   "dependencies": {
     "@supabase/supabase-js": "^2.57.0"
   }
