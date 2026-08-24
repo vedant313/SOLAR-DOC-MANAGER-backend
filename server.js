@@ -14,6 +14,7 @@ const UPLOADS_DIR = path.join(__dirname,"data","uploads");
 const SUPABASE_URL = process.env.SUPABASE_URL || "";
 const SUPABASE_SECRET_KEY = process.env.SUPABASE_SECRET_KEY || "";
 const SUPABASE_BUCKET = process.env.SUPABASE_BUCKET || "documents";
+const AUTH_SECRET = process.env.AUTH_SECRET || SUPABASE_SECRET_KEY || "change-this-secret";
 const supabase = SUPABASE_URL && SUPABASE_SECRET_KEY ? createClient(SUPABASE_URL,SUPABASE_SECRET_KEY,{auth:{persistSession:false}}) : null;
 fs.mkdirSync(UPLOADS_DIR,{recursive:true});
 function requireSupabase(){ if(!supabase){const e=new Error("Supabase Storage is not configured. Set SUPABASE_URL and SUPABASE_SECRET_KEY in Render Environment.");e.code="SUPABASE_NOT_CONFIGURED";throw e;} }
@@ -28,15 +29,17 @@ function readDB(){
   if(changed)writeDB(db); return db;
 }
 function writeDB(db){fs.writeFileSync(DB_PATH,JSON.stringify(db,null,2));}
-function newToken(){return crypto.randomBytes(24).toString("hex");}
-function getUserFromReq(req,db){const a=req.headers.authorization||"";const t=a.startsWith("Bearer ")?a.slice(7):null;if(!t||!db.sessions[t])return null;return db.users.find(u=>u.id===db.sessions[t])||null;}
+function signUserToken(userId){const payload=Buffer.from(JSON.stringify({sub:userId,iat:Date.now()})).toString("base64url");const sig=crypto.createHmac("sha256",AUTH_SECRET).update(payload).digest("base64url");return payload+"."+sig;}
+function getUserFromReq(req,db){const a=req.headers.authorization||"";const t=a.startsWith("Bearer ")?a.slice(7):null;if(!t)return null;const parts=t.split(".");if(parts.length===2){const expected=crypto.createHmac("sha256",AUTH_SECRET).update(parts[0]).digest("base64url");try{if(crypto.timingSafeEqual(Buffer.from(parts[1]),Buffer.from(expected))){const p=JSON.parse(Buffer.from(parts[0],"base64url").toString("utf8"));return db.users.find(u=>u.id===p.sub)||null;}}catch{}}
+  if(db.sessions&&db.sessions[t])return db.users.find(u=>u.id===db.sessions[t])||null; return null;
+}
 function classifyDocument(fileName){const f=(fileName||"").toLowerCase();for(const [re,label] of [[/aadhaar|aadhar/,"Aadhaar Card"],[/pan/,"PAN Card"],[/bill|light/,"Light Bill"],[/passbook|bank|cheque/,"Bank Document"],[/quot/,"Quotation"],[/rts/,"RTS Acknowledgement"],[/dcr/,"DCR Document"],[/panel|serial|module/,"Panel Number Plate"],[/install/,"Installation Photos"]])if(re.test(f))return{type:label,confidence:.7};return{type:"Other",confidence:0};}
 const DOCUMENT_TYPES=["Aadhaar Card","PAN Card","Light Bill","Bank Document","Quotation","RTS Acknowledgement","DCR Document","Panel Number Plate","Installation Photos","Other"];
 function readJSONBody(req){return new Promise((resolve,reject)=>{let d="";req.on("data",c=>{d+=c;if(d.length>40*1024*1024)reject(new Error("Request too large"));});req.on("end",()=>{if(!d)return resolve({});try{resolve(JSON.parse(d));}catch(e){reject(e);}});req.on("error",reject);});}
 function send(res,status,body){res.writeHead(status,{"Content-Type":"application/json","Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"Content-Type, Authorization","Access-Control-Allow-Methods":"GET, POST, PUT, DELETE, OPTIONS"});res.end(JSON.stringify(body));}
 async function handleApi(req,res,pathname,query){
  const db=readDB(),method=req.method;
- if(pathname==="/api/login"&&method==="POST"){const b=await readJSONBody(req);const u=db.users.find(x=>x.mobile===b.mobile&&x.password===b.password);if(!u)return send(res,401,{error:"Invalid mobile number or password"});const token=newToken();db.sessions[token]=u.id;writeDB(db);return send(res,200,{token,user:{id:u.id,name:u.name,role:u.role,companyId:u.companyId||null,companyName:(db.companies||[]).find(c=>c.id===u.companyId)?.name||null}});}
+ if(pathname==="/api/login"&&method==="POST"){const b=await readJSONBody(req);const u=db.users.find(x=>x.mobile===b.mobile&&x.password===b.password);if(!u)return send(res,401,{error:"Invalid mobile number or password"});const token=signUserToken(u.id);return send(res,200,{token,user:{id:u.id,name:u.name,role:u.role,companyId:u.companyId||null,companyName:(db.companies||[]).find(c=>c.id===u.companyId)?.name||null}});}
  if(pathname.startsWith("/api/uploads/")&&method==="GET"){const fname=decodeURIComponent(pathname.replace("/api/uploads/",""));const doc=db.documents.find(d=>d.fileName===fname);if(!doc)return send(res,404,{error:"not found"});if(doc.storagePath&&doc.storageBucket){requireSupabase();const{data,error}=await supabase.storage.from(doc.storageBucket).createSignedUrl(doc.storagePath,300,{download:query.download?(doc.originalName||doc.fileName):undefined});if(error||!data?.signedUrl)return send(res,502,{error:"Could not create document URL"});res.writeHead(302,{Location:data.signedUrl,"Cache-Control":"no-store"});return res.end();}const fpath=path.join(UPLOADS_DIR,fname);if(!fpath.startsWith(UPLOADS_DIR)||!fs.existsSync(fpath))return send(res,404,{error:"not found"});res.writeHead(200,{"Content-Type":doc.contentType||"application/octet-stream","Cache-Control":"no-store","Access-Control-Allow-Origin":"*"});return res.end(fs.readFileSync(fpath));}
  const me=getUserFromReq(req,db);if(!me)return send(res,401,{error:"Not authenticated"});
  if(pathname==="/api/me"&&method==="GET")return send(res,200,{id:me.id,name:me.name,role:me.role,companyId:me.companyId||null,companyName:(db.companies||[]).find(c=>c.id===me.companyId)?.name||null});
